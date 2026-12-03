@@ -11,134 +11,140 @@ import {
   Button,
   Group,
 } from "@mantine/core";
-import { useForm } from "@mantine/form";
 import { useDebouncedValue } from "@mantine/hooks";
+import { openModal } from "@mantine/modals";
 import { IconPlus, IconMagnet, IconLink, IconFile } from "@tabler/icons";
 import React, { useEffect, useState } from "react";
-import { ConfigValues } from "../deluge";
-import useTorrentStore from "../stores/useTorrentStore";
+import { AddSource } from "../client/types";
 import { trpc } from "../utils/trpc";
+import useAddTorrentForm from "../utils/useAddTorrentForm";
+import useClientInfo from "../utils/useClientInfo";
 import AddTorrentModal from "./AddTorrentModal";
+import { supportedAddOptions } from "./TorrentOptionForm";
 
-const AddTorrentButton = () => {
-  const [openedMagnet, setOpenedMagnet] = useState(false);
-  const [openedURL, setOpenedURL] = useState(false);
-  const [openedFile, setOpenedFile] = useState(false);
-  const v2 = useTorrentStore((s) => s.isv2);
+type Mode = "magnet" | "url" | "file" | null;
 
-  const form = useForm<ConfigValues>({
-    initialValues: {
-      add_paused: false,
-      compact_allocation: undefined,
-      download_location: "",
-      max_connections_per_torrent: -1,
-      max_download_speed_per_torrent: -1,
-      move_completed: false,
-      move_completed_path: "",
-      max_upload_slots_per_torrent: -1,
-      max_upload_speed_per_torrent: -1,
-      prioritize_first_last_pieces: false,
-      pre_allocate_storage: undefined,
-      sequential_download: undefined,
-      super_seeding: undefined,
+/** Shows the name of the torrent about to be added, or why it can't be. */
+function usePreview(source: AddSource | null) {
+  const preview = trpc.torrent.preview.useMutation();
+  const key = source ? JSON.stringify(source) : "";
+  useEffect(() => {
+    preview.reset();
+    if (source) preview.mutate({ source });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [key]);
+  // ignore results for an older input
+  const current =
+    preview.variables && JSON.stringify(preview.variables.source) === key;
+  return {
+    name: current ? preview.data?.name : undefined,
+    error: current ? preview.error?.message ?? "" : "",
+    loading: preview.isLoading,
+    ok: current && preview.isSuccess,
+  };
+}
+
+export function useAddTorrent() {
+  const context = trpc.useContext();
+  return trpc.torrent.add.useMutation({
+    onSuccess() {
+      context.torrent.list.invalidate();
+    },
+    onError(error) {
+      openModal({
+        centered: true,
+        title: "Failed to add torrent",
+        children: <Text size="sm">{error.message}</Text>,
+      });
     },
   });
+}
+
+const AddTorrentButton = () => {
+  const [mode, setMode] = useState<Mode>(null);
+  const form = useAddTorrentForm(mode !== null);
+  const clientInfo = useClientInfo();
+
   const [magnet, setMagnet] = useState("");
   const [url, setUrl] = useState("");
   const [file, setFile] = useState("");
   const [fileName, setFileName] = useState("");
-  const [magnetError, setMagnetError] = useState("");
-  const [urlError, setURLError] = useState("");
-  const [fileError, setFileError] = useState("");
+  const [debouncedMagnet] = useDebouncedValue(magnet, 200);
   const [debouncedURL] = useDebouncedValue(url, 200);
 
-  const addMagnet = trpc.deluge.addMagnet.useMutation();
-
-  const addTorrent = trpc.deluge.addTorrent.useMutation();
-
-  const magnetinfo = trpc.deluge.magnetInfo.useQuery(
-    { magnet: magnet },
-    {
-      enabled: !!magnet,
-      onError(err) {
-        setMagnetError(err.message);
-      },
-    }
-  );
-
-  const getInfo = trpc.deluge.getTorrentInfo.useMutation({
-    onError(error, variables, context) {
-      setURLError(error.message);
-    },
-  });
-
-  const downloadURL = trpc.deluge.downloadURL.useMutation({
-    onSuccess(data, variables, context) {
-      getInfo.mutate({ path: data });
-    },
-    onError(error, variables, context) {
-      setURLError("Invalid URL");
-    },
-  });
-
-  const config = trpc.deluge.configValue.useQuery(
-    { v2: v2 },
-    {
-      enabled: false,
-    }
-  );
+  const source: AddSource | null =
+    mode === "magnet" && debouncedMagnet
+      ? { type: "magnet", magnet: debouncedMagnet }
+      : mode === "url" && debouncedURL
+      ? { type: "url", url: debouncedURL }
+      : mode === "file" && file
+      ? { type: "file", base64: file }
+      : null;
+  const preview = usePreview(source);
+  const addTorrent = useAddTorrent();
 
   const fileInputRef = React.useRef<HTMLInputElement>(null);
 
-  useEffect(() => {
-    if (openedMagnet || openedURL || openedFile) {
-      config.refetch();
-    }
-    if (!openedMagnet) {
-      setMagnet("");
-      setMagnetError("");
-    }
-    if (!openedURL) {
-      setURLError("");
-      setUrl("");
-    }
-    if (!openedFile) {
-      setFile("");
-      setFileName("");
-      setFileError("");
-    }
-  }, [openedMagnet, openedURL, openedFile]);
+  const close = () => {
+    setMode(null);
+    setMagnet("");
+    setUrl("");
+    setFile("");
+    setFileName("");
+  };
 
-  useEffect(() => {
-    if (config.data) {
-      form.setValues(config.data);
-    }
-  }, [config.data]);
-
-  useEffect(() => {
-    if (debouncedURL) {
-      downloadURL.mutate({ url: debouncedURL });
-    }
-  }, [debouncedURL]);
-
-  const context = trpc.useContext();
+  const submit = () => {
+    if (!source) return;
+    addTorrent.mutate({
+      source,
+      options: supportedAddOptions(
+        form.values,
+        clientInfo.data?.capabilities.addOptions
+      ),
+    });
+    close();
+  };
 
   const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (file) {
-      setFileName(file.name);
+    const selected = e.target.files?.[0];
+    e.target.value = "";
+    if (selected) {
+      setFileName(selected.name);
       const reader = new FileReader();
       reader.onload = (readerEvent) => {
         const content = readerEvent.target?.result;
         if (typeof content === "string") {
-          const base64Content = content.split(",")[1];
-          setFile(base64Content);
-          setOpenedFile(true);
+          setFile(content.split(",")[1]);
+          setMode("file");
         }
       };
-      reader.readAsDataURL(file);
+      reader.readAsDataURL(selected);
     }
   };
+
+  const addButton = (
+    <Group position="right">
+      <Button
+        type="submit"
+        onClick={submit}
+        disabled={!source || !!preview.error || (mode !== "magnet" && !preview.ok)}
+        variant="light"
+        color={"blue"}
+        sx={(theme) => ({
+          borderWidth: 1,
+          borderColor: theme.colors.blue,
+        })}
+      >
+        Add
+      </Button>
+    </Group>
+  );
+
+  const previewName = preview.name && (
+    <Text color={"dimmed"} weight="bold" size="xs">
+      {preview.name}
+    </Text>
+  );
 
   return (
     <>
@@ -150,142 +156,64 @@ const AddTorrentButton = () => {
         onChange={handleFileChange}
       />
       <Modal
-        opened={openedFile}
-        onClose={() => setOpenedFile(false)}
+        opened={mode === "file"}
+        onClose={close}
         title="Add Torrent from File"
       >
         <Box mx={"auto"}>
           <Text weight="bold" size="sm" mb="xs">
-            File: {fileName}
+            File: {fileName} {preview.loading && <Loader size={"xs"} />}
           </Text>
+          {preview.error && (
+            <Text color="red" size="xs">
+              {preview.error}
+            </Text>
+          )}
+          {previewName}
+          <Space h={"md"} />
           <AddTorrentModal form={form} />
           <Space h={"md"} />
-          <Group position="right">
-            <Button
-              type="submit"
-              onClick={() => {
-                addTorrent.mutate({
-                  path: file,
-                  config: form.values,
-                });
-                setOpenedFile(false);
-              }}
-              disabled={!file}
-              variant="light"
-              color={"blue"}
-              sx={(theme) => ({
-                borderWidth: 1,
-                borderColor: theme.colors.blue,
-              })}
-            >
-              Add
-            </Button>
-          </Group>
+          {addButton}
         </Box>
       </Modal>
-      <Modal
-        opened={openedMagnet}
-        onClose={() => setOpenedMagnet(false)}
-        title="Add Torrents"
-      >
+      <Modal opened={mode === "magnet"} onClose={close} title="Add Torrents">
         <Box mx={"auto"}>
           <TextInput
             placeholder="Magnet URL"
             label="Enter Magnet URL"
-            error={magnetError}
-            onInput={(e) => {
-              context.deluge.magnetInfo.cancel();
-              setMagnetError("");
-              setMagnet(e.currentTarget.value);
-            }}
+            error={preview.error}
+            onInput={(e) => setMagnet(e.currentTarget.value)}
             value={magnet}
             withAsterisk
             required
-            rightSection={magnetinfo.isFetching && <Loader size={"xs"} />}
+            rightSection={preview.loading && <Loader size={"xs"} />}
           />
           <Space h={"xs"} />
-          {magnetinfo.data && (
-            <Text color={"dimmed"} weight="bold" size="xs">
-              {magnetinfo.data?.name}
-            </Text>
-          )}
+          {previewName}
           <Space h={"md"} />
           <AddTorrentModal form={form} />
           <Space h={"md"} />
-          <Group position="right">
-            <Button
-              type="submit"
-              onClick={() => {
-                addMagnet.mutate({ magnet, config: form.values });
-                setOpenedMagnet(false);
-              }}
-              disabled={!magnet || magnetError != ""}
-              variant="light"
-              color={"blue"}
-              sx={(theme) => ({
-                borderWidth: 1,
-                borderColor: theme.colors.blue,
-              })}
-            >
-              Add
-            </Button>
-          </Group>
+          {addButton}
         </Box>
       </Modal>
-      <Modal
-        opened={openedURL}
-        onClose={() => setOpenedURL(false)}
-        title="Add Torrents"
-      >
+      <Modal opened={mode === "url"} onClose={close} title="Add Torrents">
         <Box mx={"auto"}>
           <TextInput
             placeholder="URL"
             label="Enter URL"
-            error={urlError}
-            onInput={(e) => {
-              setURLError("");
-              setUrl(e.currentTarget.value);
-            }}
+            error={preview.error}
+            onInput={(e) => setUrl(e.currentTarget.value)}
             value={url}
             withAsterisk
             required
-            rightSection={
-              (getInfo.isLoading || downloadURL.isLoading) && (
-                <Loader size={"xs"} />
-              )
-            }
+            rightSection={preview.loading && <Loader size={"xs"} />}
           />
           <Space h={"xs"} />
-          {getInfo.data && (
-            <Text color={"dimmed"} weight="bold" size="xs">
-              {getInfo.data?.result.name}
-            </Text>
-          )}
+          {previewName}
           <Space h={"md"} />
           <AddTorrentModal form={form} />
           <Space h={"md"} />
-          <Group position="right">
-            <Button
-              type="submit"
-              onClick={() => {
-                addTorrent.mutate({
-                  path: downloadURL.data!,
-                  config: form.values,
-                });
-
-                setOpenedURL(false);
-              }}
-              disabled={!getInfo.data?.result || urlError != ""}
-              variant="light"
-              color={"blue"}
-              sx={(theme) => ({
-                borderWidth: 1,
-                borderColor: theme.colors.blue,
-              })}
-            >
-              Add
-            </Button>
-          </Group>
+          {addButton}
         </Box>
       </Modal>
       <Menu
@@ -330,19 +258,14 @@ const AddTorrentButton = () => {
             File
           </Menu.Item>
           <Menu.Item
-            onClick={() => setOpenedMagnet(true)}
+            onClick={() => setMode("magnet")}
             icon={<IconMagnet size={14} />}
           >
             Magnet
           </Menu.Item>
-          <Menu.Item
-            onClick={() => setOpenedURL(true)}
-            icon={<IconLink size={14} />}
-          >
+          <Menu.Item onClick={() => setMode("url")} icon={<IconLink size={14} />}>
             Add from URL
           </Menu.Item>
-          {/* <Menu.Item icon={<IconLink size={14} />}>URL</Menu.Item>
-          <Menu.Item icon={<IconFile size={14} />}>File</Menu.Item> */}
         </Menu.Dropdown>
       </Menu>
     </>

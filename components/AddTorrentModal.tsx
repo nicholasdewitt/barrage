@@ -13,16 +13,15 @@ import {
   Text,
   TextInput,
 } from "@mantine/core";
-import { UseFormReturnType } from "@mantine/form";
 import { IconSettings } from "@tabler/icons";
-import { ConfigValues } from "../deluge";
+import { AddTorrentForm } from "../utils/useAddTorrentForm";
 import TorrentOptionForm from "./TorrentOptionForm";
 
 const AddTorrentModal = ({
   
   form,
 }: {
-  form: UseFormReturnType<ConfigValues, (values: ConfigValues) => ConfigValues>;
+  form: AddTorrentForm;
 }) => {
   return (
     <Accordion variant="separated">
