@@ -2,6 +2,7 @@ import { Tooltip, ActionIcon } from "@mantine/core";
 import { IconDroplet } from "@tabler/icons";
 import React from "react";
 import useClientInfo from "../utils/useClientInfo";
+import IconQbittorrent from "./IconQbittorrent";
 
 /** Opens the connected torrent client's own web UI in a new tab. */
 const GoToClient = () => {
@@ -27,9 +28,11 @@ const GoToClient = () => {
         variant="light"
         color={"blue"}
         size={"xl"}
-        onClick={() => window.open(url, "_blank", "noopener")}
+        // noreferrer: qBittorrent's CSRF protection answers "Unauthorized"
+        // when the Referer is another origin (i.e. this Barrage page).
+        onClick={() => window.open(url, "_blank", "noopener,noreferrer")}
       >
-        <IconDroplet />
+        {info.data?.client === "qbittorrent" ? <IconQbittorrent /> : <IconDroplet />}
       </ActionIcon>
     </Tooltip>
   );
