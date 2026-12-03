@@ -15,7 +15,7 @@ import { useMediaQuery } from "@mantine/hooks";
 import { IconTriangle, IconTriangleInverted } from "@tabler/icons";
 import Link from "next/link";
 import { useRouter } from "next/router";
-import { NormalizedTorrent, TorrentState } from "../deluge/types";
+import { NormalizedTorrent, TorrentState } from "../client/types";
 import { forHumansSeconds, humanFileSize } from "../utils/helper";
 import { trpc } from "../utils/trpc";
 import BadgeToolTip from "./BadgeToolTip";

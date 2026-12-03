@@ -17,10 +17,7 @@ import { Column, Table } from "@tanstack/react-table";
 import { useRouter } from "next/router";
 import React, { useEffect, useState } from "react";
 import { useMemo } from "react";
-import { ConfigValues, NormalizedTorrent } from "../deluge";
-import { router } from "../server/trpc";
 import useTableStore from "../stores/useTableStore";
-import useTorrentStore from "../stores/useTorrentStore";
 import { trpc } from "../utils/trpc";
 import AddTorrentButton from "./AddTorrentButton";
 import Filter from "./Filter";
@@ -28,8 +25,11 @@ import MemoizedSort from "./Sort";
 import Sort from "./Sort";
 import Statusbar from "./Statusbar";
 import TorrentOptionForm from "./TorrentOptionForm";
-import GoToDeluge from "./GoToDeluge";
-import { useForm } from "@mantine/form";
+import GoToClient from "./GoToClient";
+import { useAddTorrent } from "./AddTorrentButton";
+import { supportedAddOptions } from "./TorrentOptionForm";
+import useAddTorrentForm from "../utils/useAddTorrentForm";
+import useClientInfo from "../utils/useClientInfo";
 import AddTorrentModal from "./AddTorrentModal";
 
 
@@ -44,66 +44,36 @@ const NavBar = () => {
   );
   const [debounced] = useDebouncedValue(value, 200);
   const [isMagnetMode, setIsMagnetMode] = useState<boolean>(false);
-  const info = trpc.deluge.getHostInfo.useMutation();
-  const setIsv2 = useTorrentStore((s) => s.setIsv2);
-  const v2 = useTorrentStore((s) => s.isv2);
-  const addMagnet = trpc.deluge.addMagnet.useMutation();
-    const magnetinfo = trpc.deluge.magnetInfo.useQuery(
-      { magnet: value },
-      {
-        enabled: !!value,
-      }
-    );
+  const clientInfo = useClientInfo();
+  const addTorrent = useAddTorrent();
+  const form = useAddTorrentForm(isMagnetMode);
+  const magnetinfo = trpc.torrent.preview.useMutation();
 
-  const form = useForm<ConfigValues>({
-    initialValues: {
-      add_paused: false,
-      compact_allocation: undefined,
-      download_location: "",
-      max_connections_per_torrent: -1,
-      max_download_speed_per_torrent: -1,
-      move_completed: false,
-      move_completed_path: "",
-      max_upload_slots_per_torrent: -1,
-      max_upload_speed_per_torrent: -1,
-      prioritize_first_last_pieces: false,
-      pre_allocate_storage: undefined,
-      sequential_download: undefined,
-      super_seeding: undefined,
-    },
-  });
-
-  const config = trpc.deluge.configValue.useQuery(
-    { v2: v2 },
-    {
-      enabled: false,
+  useEffect(() => {
+    if (isMagnetMode) {
+      magnetinfo.mutate({ source: { type: "magnet", magnet: value } });
+    } else {
+      magnetinfo.reset();
     }
-  );  
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isMagnetMode, value]);
 
-  const startMagnetDownload = ()=> {
-    addMagnet.mutate({ magnet: value, config: form.values });
+  const startMagnetDownload = () => {
+    addTorrent.mutate({
+      source: { type: "magnet", magnet: value },
+      options: supportedAddOptions(
+        form.values,
+        clientInfo.data?.capabilities.addOptions
+      ),
+    });
     setValue("");
-  }
+  };
 
-  const handleKeyPress = (event: { key: string; }) =>{
-    if(event.key === "Enter" && isMagnetMode){
+  const handleKeyPress = (event: { key: string }) => {
+    if (event.key === "Enter" && isMagnetMode) {
       startMagnetDownload();
-    } 
-  }
-  
-
-
-  useEffect(() => {
-    info.mutate();
-  }, []);
-
-  useEffect(() => {
-    if (info.data) {
-      const isv2 = info.data[0] === "2";
-      console.log(isv2);
-      setIsv2(isv2);
     }
-  }, [info.data]);
+  };
 
   useEffect(() => {
     setFilter((old) => [
@@ -116,22 +86,11 @@ const NavBar = () => {
   }, [debounced]);
 
   useEffect(() => {
-      config.refetch();
-  }, [isMagnetMode]);
-
-  useEffect(() => {
-      if (config.data) {
-        form.setValues(config.data);
-      }
-    }, [config.data]);
-  
-  useEffect(() => {
       if (value.toLowerCase().startsWith("magnet:")) {
         setIsMagnetMode(true);
       }else{
         setIsMagnetMode(false);
       }
-      console.log(isMagnetMode);
     }, [value]);
     
 
@@ -172,7 +131,7 @@ const NavBar = () => {
         />
     <Sort />
     <Filter />
-    <GoToDeluge />
+    <GoToClient />
   </Box>
 
   {isMagnetMode && (
@@ -181,6 +140,11 @@ const NavBar = () => {
           {magnetinfo.data && (
             <Text color={"dimmed"} weight="bold" size="xs">
               {magnetinfo.data?.name}
+            </Text>
+          )}
+          {magnetinfo.error && (
+            <Text color={"red"} size="xs">
+              {magnetinfo.error.message}
             </Text>
           )}
           <Space h={"md"} />

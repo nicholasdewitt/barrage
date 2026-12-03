@@ -8,7 +8,7 @@ import {
   PaginationState,
 } from "@tanstack/react-table";
 import create from "zustand";
-import { NormalizedTorrent } from "../deluge";
+import { NormalizedTorrent } from "../client/types";
 import useTorrentStore from "./useTorrentStore";
 
 interface TableStoreState {
